@@ -1,0 +1,31 @@
+---
+title: "gis_w4"
+author: "Tianyi Wen"
+date: "2025-10-21"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+```{r}
+print('hello world')
+```
+```{r}
+print("ok let's start again")
+```
+
+```{r}
+print("How about change git and see what happened in R")
+```
+
+```{r}
+library(terra)
+library(here)
+jan<-terra::rast(here("prac3_data", "wc2.1_5m_tavg_01.tif"))
+# have a look at the raster layer jan
+plot(jan)
+```
+

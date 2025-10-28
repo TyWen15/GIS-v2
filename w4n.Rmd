@@ -1,0 +1,26 @@
+---
+title: "w4n"
+author: "Tianyi Wen"
+date: "2025-10-21"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+```{r}
+library(dplyr)
+library(janitor)
+
+
+library(here)
+library(readr)
+
+gii_raw <- read_csv(here("data", "HDR21-22_Composite_indices_complete_time_series.csv"))
+  clean_names()
+
+```
+

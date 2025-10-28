@@ -1,0 +1,230 @@
+---
+title: "w4w"
+author: "Tianyi Wen"
+date: "2025-10-28"
+output:
+  html_document: default
+  github_document: default
+---
+
+```{r}
+library(tidyverse)
+library(sf)
+library(ggplot2)
+library(tmap)
+library(here)
+library(readr)
+library(countrycode)
+library(janitor)
+
+```
+```{r}
+gii_csv <- "D:/GIS_05/GIS_git/GIS/week4/data/HDR25_Composite_indices_complete_time_series.csv"
+world_countries_path <- "D:/GIS_05/GIS_git/GIS/week4/data/World_Countries_(Generalized)_9029012925078512962.geojson"
+```
+
+```{r}
+#read the data
+
+GGII  <- read_csv(gii_csv, show_col_types = FALSE)
+World <- st_read(world_countries_path, quiet = TRUE)
+
+```
+
+```{r}
+# 4) Clean GII and manipulate -------------------------------------------------
+# ps：The lower GII the better 
+# - DIFFERENCE = gii_2019 - gii_2010（+ = worse，- = improve）
+# - IMPROVE    = gii_2010 - gii_2019（+ = improve，- = worse）——制图用这个最直观
+
+GGII_clean <- GGII %>%
+  clean_names() %>%
+  select(country, iso3, gii_2010, gii_2019) %>%
+  filter(!is.na(iso3), !grepl("^ZZ", iso3)) %>%
+  mutate(
+    DIFFERENCE = gii_2019 - gii_2010,
+    IMPROVE    = gii_2010 - gii_2019
+  )
+
+```
+
+```{r}
+# === 看 GII 清洗后的前几行（确认列名 & 数值方向）
+#check GII data after clean, insure row name and number direction===
+
+GGII_clean %>%
+  select(country, iso3, gii_2010, gii_2019, IMPROVE, DIFFERENCE) %>%
+  head(3)
+
+```
+
+```{r}
+# === 核对数量、缺失、重复键（每个 iso3 只应有一行）===
+#Check number of the data, if there is a lost or repeat, every iso3 should be only one line
+
+GGII_clean %>%
+  summarise(
+    n_rows       = n(),
+    n_iso3       = n_distinct(iso3),
+    na_2010      = sum(is.na(gii_2010)),
+    na_2019      = sum(is.na(gii_2019)),
+    na_improve   = sum(is.na(IMPROVE))
+  )
+
+GGII_clean %>%
+  count(iso3, sort = TRUE) %>%
+  filter(n > 1) %>%      # 如果有输出，说明某些 iso3 重复了，需要先去重, if there is a output, means that some iso3 is repeating, need to deduplication
+  head(3)
+
+```
+
+```{r}
+# === 世界边界里有哪些代码/名称列？（只看属性，去掉几何）===
+# what are the code/row name in the world boundary
+
+World %>%
+  st_drop_geometry() %>%
+  select(any_of(c("COUNTRY","country","ADMIN","admin","name",
+                  "ISO","iso","iso_a3","adm0_a3","ISO_A3"))) %>%
+  head(3)
+
+```
+
+```{r}
+# =============================
+# 5：统一键为 ISO3 并合并  unite all iso into ISO3, then left-join
+# World 有 COUNTRY + ISO(两位)，先转成 iso3，再 left_join
+# =============================
+
+# 5.1 世界边界：做出 iso3 键
+# 5.1 all into iso3
+
+World_keys <- World %>%
+  janitor::clean_names() %>%        # 把 COUNTRY/ISO 变成小写：country / iso
+  mutate(
+    iso2 = iso,
+    iso3 = countrycode(iso2, origin = "iso2c", destination = "iso3c", warn = FALSE),
+   
+     # 个别非常见代码的小修补（按需保留）keep some unusual code
+    iso3 = ifelse(iso2 %in% c("XK"), "XKX", iso3)   # Kosovo（如果存在 if exist）
+  )
+
+```
+
+```{r}
+# 5.2 左连接：把 GII 拼到世界边界上（保留所有多边形）
+#left_join, GII + world boundary
+
+GII_joined <- World_keys %>%
+  left_join(
+    GGII_clean %>% select(iso3, gii_2010, gii_2019, IMPROVE, DIFFERENCE),
+    by = "iso3"
+  )
+
+```
+
+```{r}
+# 5.3 快速 QA：匹配数、示例行、未匹配列表
+# see the matched and unmatched
+
+matched <- sum(!is.na(GII_joined$IMPROVE))
+total   <- nrow(GII_joined)
+cat(sprintf("Countries matched with GII data: %d of %d (gray = no data)\n", matched, total))
+
+
+# 看看合并后的前几行（确认列都在）
+# check after left join data
+
+GII_joined %>%
+  st_drop_geometry() %>%
+  select(country, iso2, iso3, gii_2010, gii_2019, IMPROVE, DIFFERENCE) %>%
+  head(3)
+
+# 列出没匹配上的多边形（帮助你判断是属地/南极洲等预期情况，还是需要改名映射）
+#List polygons that didn’t match (so you can tell if they’re territories/Antarctica or if you need to add a name mapping).
+
+not_matched <- GII_joined %>%
+  st_drop_geometry() %>%
+  filter(is.na(IMPROVE)) %>%
+  select(country, iso2, iso3) %>%
+  arrange(country)
+head(not_matched, 3)
+
+```
+
+```{r}
+# 6.直方图
+# Step 6 — Histogram of GII improvement (2010 → 2019)
+
+p_hist <- GGII_clean %>%
+  ggplot(aes(x = IMPROVE)) +
+  geom_histogram(bins = 60, color = "grey30", fill = "white") +
+  geom_vline(aes(xintercept = mean(IMPROVE, na.rm = TRUE)),
+             linewidth = 0.9, linetype = "dashed") +
+  labs(
+    title = "Distribution of GII Improvement (2010 → 2019)",
+    x = "Improvement (gii_2010 - gii_2019; positive = improvement)",
+    y = "Count"
+  ) +
+  theme_minimal(base_size = 11)
+
+print(p_hist)
+
+```
+
+```{r}
+# 7) 静态地图（绿色=改善，红色=变差；0 为白）-----------------------------
+# Step 7 — Static map (green = improvement, red = worse; midpoint = 0)
+
+max_abs <- max(abs(GII_joined$IMPROVE), na.rm = TRUE)
+
+p_map <- ggplot(GII_joined) +
+  geom_sf(aes(fill = IMPROVE), color = "grey70", linewidth = 0.15) +
+  scale_fill_gradient2(
+    name     = "GII Improvement\n(2010 → 2019)",
+    low      = "#b2182b",   # negative (worse) = red
+    mid      = "white",     # around zero
+    high     = "#1a9850",   # positive (improve) = green
+    midpoint = 0,
+    limits   = c(-max_abs, max_abs),
+    na.value = "grey90",
+    labels   = scales::label_number(accuracy = 0.02)
+  ) +
+  labs(
+    title    = "Change in Gender Inequality Index (GII), 2010 → 2019",
+    subtitle = "Positive = improvement (lower inequality); Negative = worse",
+    caption  = "Source: UNDP Human Development Reports; Boundaries: World Countries"
+  ) +
+  coord_sf(crs = "ESRI:54030", expand = FALSE) +
+  theme_minimal(base_size = 11) +
+  theme(panel.grid = element_blank())
+
+print(p_map)
+
+```
+
+```{r}
+# Step 8 — Interactive map (tmap)
+tmap::tmap_mode("view")
+
+tm <- tm_shape(GII_joined %>% st_transform("ESRI:54030")) +
+  tm_polygons(
+    col = "IMPROVE",
+    palette = "-RdYlGn",     # green for positive, red for negative
+    midpoint = 0,
+    alpha = 0.9,
+    title = "GII Improvement (2010–2019)"
+  ) +
+  tm_basemap(server = "OpenStreetMap") +
+  tm_view(set.view = c(0, 20, 1.4))  # optional: initial view
+
+tm
+
+```
+
+
+
+
+
+
+
